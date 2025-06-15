@@ -265,7 +265,7 @@ def check_payload_seal(payload):
 </pre>
 
 ## Функциональный сценарий
-![монитор_безопасности](https://github.com/user-attachments/assets/10ccb93b-5149-46da-a880-e0cd6a9cefde)
+![монитор_безопасности](https://github.com/user-attachments/assets/5ff3991c-25df-464e-8644-97e1146e088d)
 
 ## Политика архитектуры
 ![монитор](https://github.com/user-attachments/assets/7fa0b968-59ac-4396-80fe-9701dd7493eb)
