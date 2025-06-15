@@ -70,10 +70,10 @@
 5) Только авторизованный автобус(транспорт) может получать политики безопасности для локального монитора безопасности
 
 ## Предположения безопасности
-1) Система диагностики - в случае поломки, автобус сходит с маршрута, двери аварийно открываются
-2) Система ручного управления - возможен переход на систему ручного управления, в случае необходимости незначительно изменить маршрут (аварии, пробки и тд)
-3) Сетевой модуль с поддержкой VPN - обеспечивает целостность и конфиденциальность данных.
-4) модуль контроля оплаты - проверяет прошла ли оплата успешно.
+1) Точность алгоритма распознавания лиц считается достаточной для целей идентификации
+2) ИС Оператора по умолчанию защищена
+3) Оператор - доверенное лицо
+4) Сетевой модуль передает данные только по защищенному каналу
 
 ## Таблица соотнесения ценностей, неприемлемых событий и целей безопасности
 
@@ -111,3 +111,161 @@
 | ИС Оператора | Доверенный | CXL | Компрометация нарушает все цели |
 | ИСПДн | Доверенный | ML | Компрометация нарушает цели 3 и 1 |
 | БД клиентов | Доверенный | SM | Компрометация нарушает цели 3 и 1 |
+
+## Добавление монитора безопасности
+### Описание
+Когда автобус запускается, вместе с ним автоматически запускается локальный Монитор Безопасности. В первую очередь он формирует запрос в Информационную систему Оператора для получения актуальных политик безопасности. В запрос включается уникальный токен автобуса. Получив запрос, ИС Оператора проверяет, содержится ли указанный токен в списке доверенных. Если токен подтверждён, доступ разрешается, и начинается передача политик. Таким образом, каждый автобус получает централизованные политики безопасности, которые затем применяются локально через встроенный Монитор Безопасности.
+
+## Описание политик для ИС Оператора
+1) Сетевой модуль может посылать данные с операцией download_politics к модулю мониторинга безопасности, если содержит корректный токен.
+2) Информационная система Оператора (Operator_IS) может устанавливать соединение с сетевым модулем, выполняя операцию connect_to_bus.
+3) ИС Оператора может отправлять запрос с операцией user_identification в ИСПДн, чтобы инициировать процедуру идентификации пользователя.
+4) ИСПДн может выполнять операции connect, read, write, delete с базой данных клиента (Client_DB)`, осуществляя доступ к данным пользователя.
+5) Сетевой модуль может отправлять любые сообщения в сторону ИС Оператора (например, уведомления, обратные сигналы и т.п.).
+6) Ответные операции разрешены, если они являются откликом на одну из следующих ранее разрешённых операций
+
+## Код политики ИС Оператора
+<pre>
+import base64
+VERIFIER_SEAL = 'verifier_seal'
+
+
+token_bus = {
+    'bus_1' : 'aaa-bbb-ccc-ddd',
+}
+
+def check_operation(id, details):
+    authorized = False
+    print(f"[info] checking policies for event {id},"
+          f" {details['source']}->{details['deliver_to']}: {details['operation']}")
+    src = details['source']
+    dst = details['deliver_to']
+    operation = details['operation']
+    token = details.get('token_bus', '')
+    # Нужна для получения локальных политик автобуса
+    if src == 'network_module' and dst == 'security_monitor' and operation == 'download_politics':
+        if token in token_bus.values():
+            authorized = True
+    # Оператор должен иметь возможность подключаться к автобусу
+    if src == 'Operator_IS' and dst == 'network_module' and operation in ['connect_to_bus']:
+        authorized = True
+    # Для прохождения запроса к ИСПДн на идентификацию и списание
+    if src == 'Operator_IS' and dst == 'ISPDN' and operation in ['user_identification']:
+        authorized = True
+    # Операции с СУБД
+    if src == 'ISPDN' and dst == 'Client_DB' and operation in ['connect', 'read', 'write', 'delete']:
+        authorized = True
+    # Правило пропускает запросы от автобусов
+    if src == 'network_module' and dst == 'Operator_IS':
+        authorized = True
+    if src == 'Operator_IS' and dst == 'network_module':
+        authorized = True
+
+    # Правила для ответов
+    if operation.endswith('_response'):
+        reverse_operation = operation.replace('_response', '')
+        if dst == 'network_module' and src == 'security_monitor' and reverse_operation == 'download_politics':
+            authorized = True
+        elif dst == 'Operator_IS' and src == 'network_module' and reverse_operation in ['connect_to_bus']:
+            authorized = True
+        elif dst == 'Operator_IS' and src == 'ISPDN' and reverse_operation in ['user_identification']:
+            authorized = True
+        elif dst == 'ISPDN' and src == 'Client_DB' and reverse_operation in ['connect', 'read', 'write', 'delete']:
+            authorized = True
+
+    return authorized
+
+
+def check_payload_seal(payload):
+    try:
+        p = base64.b64decode(payload).decode()
+        if p.endswith(VERIFIER_SEAL):
+            print('[info] payload seal is valid')
+            return True
+    except Exception as e:
+        print(f'[error] seal check error: {e}')
+        return False` </pre>
+
+## Описание политик для автобуса
+1) face_recognition_system может отправлять данные с операцией face_id модулю control_system
+2) control_system может отправлять данные с операцией send_id модулю network_module.
+3) network_module может подключаться с операцией connect_bus к модулю manual_control_system
+4) manual_control_system может выполнять операции get_info и stop на модуле navigation_system
+5) manual_control_system может выполнять операцию send_command на модуле system
+6) system может отправлять данные на модули: control_system, network_module, navigation_system, manual_control_system.
+7) Ответные операции разрешены, если они являются откликом на одну из следующих ранее разрешённых операций
+
+## Код политики
+<pre>
+'''
+1) Система распознавания лица - face_recognition_system
+2) Система контроля - control_system
+3) Сетевой модуль - network_module
+4) Система навигации - navigation_system
+5) Система управления - system
+6) Система ручного управления - manual_control_system
+'''
+
+import base64
+VERIFIER_SEAL = 'verifier_seal'
+
+
+def check_operation(id, details):
+    authorized = False
+    print(f"[info] checking policies for event {id},"
+          f" {details['source']}->{details['deliver_to']}: {details['operation']}")
+    src = details['source']
+    dst = details['deliver_to']
+    operation = details['operation']
+    
+    #Отправка ID
+    if src == 'face_recognition_system' and dst == 'control_system' and operation == 'face_id':
+        authorized = True
+    if src == 'control_system' and dst == 'network_module' and operation == 'send_id':
+        authorized = True
+
+    # Принятие подключения ручного управления
+    if src == 'network_module' and dst == 'manual_control_system' and operation == 'connect_bus':
+        authorized = True
+
+    # Необходимые операции при ручном управлении
+    if src == 'manual_control_system' and dst == 'navigation_system' and operation in ['get_info', 'stop']:
+        authorized = True
+    if src == 'manual_control_system' and dst == 'system' and operation == 'send_command':
+        authorized = True
+
+    if src == 'system' and dst in ['control_system', 'network_module', 'navigation_system', 'manual_control_system']:
+        authorized = True
+
+    if operation.endswith('_response'):
+        reverse_operation = operation.replace('_response', '')
+        if dst == 'face_recognition_system' and src == 'control_system' and operation == 'face_id':
+            authorized = True
+        elif dst == 'control_system' and src == 'network_module' and operation == 'send_id':
+            authorized = True
+        elif dst == 'network_module' and src == 'manual_control_system' and operation == 'connect_bus':
+            authorized = True
+        elif dst == 'manual_control_system' and src == 'navigation_system' and operation in ['get_info', 'stop']:
+            authorized = True
+        elif dst == 'manual_control_system' and src == 'system' and operation == 'send_command':
+            authorized = True
+
+    return authorized
+
+
+def check_payload_seal(payload):
+    try:
+        p = base64.b64decode(payload).decode()
+        if p.endswith(VERIFIER_SEAL):
+            print('[info] payload seal is valid')
+            return True
+    except Exception as e:
+        print(f'[error] seal check error: {e}')
+        return False
+</pre>
+
+## Функциональный сценарий
+![монитор_безопасности](https://github.com/user-attachments/assets/10ccb93b-5149-46da-a880-e0cd6a9cefde)
+
+## Политика архитектуры
+![монитор](https://github.com/user-attachments/assets/7fa0b968-59ac-4396-80fe-9701dd7493eb)
